@@ -105,6 +105,17 @@ button:active{transform:scale(.93)}button:disabled{opacity:.3}
 .seat .mini{grid-column:2;grid-row:3;margin:2px 0}
 .seat .pill{grid-column:2;grid-row:4;margin:0}
 }
+.sb{position:absolute;top:50%;transform:translateY(-50%);background:var(--gold);color:#2a1a00;font-weight:800;font-size:13px;padding:3px 9px;border-radius:20px;border:2px dashed #fff9;box-shadow:0 2px 6px #000;white-space:nowrap;z-index:5}
+.sb.r{left:100%;margin-left:2px}.sb.l{right:100%;margin-right:2px}
+.sb.pop{animation:sbpop .45s}
+@keyframes sbpop{0%{transform:translateY(-50%) scale(.3);opacity:0}60%{transform:translateY(-50%) scale(1.25)}100%{transform:translateY(-50%) scale(1);opacity:1}}
+.top .btns{flex-wrap:wrap;justify-content:flex-end}
+#rk{position:fixed;inset:0;background:rgba(10,5,2,.94);z-index:20;overflow:auto;padding:calc(12px + env(safe-area-inset-top,0px)) 14px 20px}
+#rk h2{margin:0 0 4px;font-size:18px}
+.rkg{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:8px 14px;margin:10px 0}
+.ri b{font-size:14px;color:var(--gold)}
+.rk-m{display:flex;gap:3px;margin-top:3px}
+.rk-m .c{width:30px;height:42px;font-size:13px;border-radius:5px}
 </style>
 </head>
 <body>
@@ -129,9 +140,24 @@ function ev5(c){
   else if(g[0][1]==2&&g[1][1]==2)cat=2;else if(g[0][1]==2)cat=1;else cat=0;
   let s=cat;for(let i=0;i<5;i++)s=s*15+(k[i]||0);return s;
 }
+const NM=[0,0,'Two','Three','Four','Five','Six','Seven','Eight','Nine','Ten','Jack','Queen','King','Ace'],PLR=r=>NM[r]+(r==6?'es':'s');
+function hname(sc){
+  const d=[];let v=sc;for(let i=0;i<5;i++){d.unshift(v%15);v=Math.floor(v/15)}
+  switch(v){
+    case 8:return d[0]==14?'Royal Flush':`Straight Flush, ${NM[d[0]]} high`;
+    case 7:return `Four of a Kind, ${PLR(d[0])}`;
+    case 6:return `Full House, ${PLR(d[0])} full of ${PLR(d[1])}`;
+    case 5:return `Flush, ${NM[d[0]]} high`;
+    case 4:return `Straight, ${NM[d[0]]} high`;
+    case 3:return `Three of a Kind, ${PLR(d[0])}`;
+    case 2:return `Two Pair, ${PLR(d[0])} and ${PLR(d[1])}`;
+    case 1:return `Pair of ${PLR(d[0])}`;
+    default:return `High Card, ${NM[d[0]]}`;
+  }
+}
 function best(cs){let b=-1;const n=cs.length;
-  for(let a=0;a<n;a++)for(let d=a+1;d<n;d++){const h=cs.filter((_,i)=>i!=a&&i!=d);if(h.length==5)b=Math.max(b,ev5(h))}
-  return{s:b,n:HN[Math.floor(b/759375)]}}
+  const pick=(st,ch)=>{if(ch.length==5){b=Math.max(b,ev5(ch));return}for(let i=st;i<n;i++)pick(i+1,[...ch,cs[i]])};
+  pick(0,[]);return{s:b,n:hname(b)}}
 
 /* ---------- game engine ---------- */
 const canAct=p=>!p.out&&!p.fold&&!p.allin;
@@ -141,7 +167,7 @@ function put(p,a){a=Math.max(0,Math.min(a,p.chips));p.chips-=a;p.bet+=a;p.total+
 const lg=(s,t)=>{s.log=[...(s.log||[]),t].slice(-4)};
 
 function startHand(s){
-  s.hn++;s.board=[];s.res=null;s.cur=20;
+  s.hn++;s.board=[];s.res=null;s.tbn='';s.cur=20;
   s.ps.forEach(p=>{if(p.chips<=0)p.out=true;p.bet=0;p.total=0;p.fold=!!p.out;p.acted=false;p.allin=false;p.hand=[];p.score=0;p.gain=0;p.hname=''});
   const alive=s.ps.filter(p=>!p.out);
   if(alive.length<2){s.phase='over';return s}
@@ -181,11 +207,14 @@ function award(s,byFold){
   else{
     lv.forEach(p=>{const b=best([...p.hand,...s.board]);p.score=b.s;p.hname=b.n});
     const lvls=[...new Set(s.ps.filter(p=>p.total>0).map(p=>p.total))].sort((a,b)=>a-b);
-    let prev=0,carry=0;
+    let prev=0,carry=0;s.tbn='';
     lvls.forEach(L=>{
       const pot=carry+s.ps.reduce((a,p)=>a+Math.min(p.total,L)-Math.min(p.total,prev),0),el=lv.filter(p=>p.total>=L);
       prev=L;if(!el.length){carry=pot;return}carry=0;
-      const top=Math.max(...el.map(p=>p.score)),ws=el.filter(p=>p.score==top),sh=Math.floor(pot/ws.length);
+      const top=Math.max(...el.map(p=>p.score));let ws=el.filter(p=>p.score==top);
+      if(ws.length>1){const hi=p=>Math.max(...p.hand.map(rk)),th=Math.max(...ws.map(hi)),w2=ws.filter(p=>hi(p)==th);
+        if(w2.length<ws.length)s.tbn=`Same hand · won by higher hole card (${NM[th]})`;ws=w2}
+      const sh=Math.floor(pot/ws.length);
       ws.forEach((w,k)=>{const g=sh+(k==0?pot-sh*ws.length:0);w.chips+=g;win[w.id]+=g});
     });
   }
@@ -287,21 +316,21 @@ function game(){
       <div class="av" style="background:${col(p.name)}">${ini(p)}${i==s.dealer?'<b class="dl">D</b>':''}</div>
       ${p.hand&&p.hand.length&&!p.fold?`<div class="mini">${p.hand.map(c=>card(rv?c:-1,rv?'flip':'')).join('')}</div>`:''}
       <span class="nt cc"><span class="chips" data-id="${p.id}" data-v="${p.chips}">$${p.chips}</span> <small class="${net>=0?'pos':'neg'}">${money(net)}</small></span>
-      ${p.out?'<div class="pill">OUT</div>':p.fold?'<div class="pill">FOLD</div>':p.allin?`<div class="pill fa">ALL-IN${bt}</div>`:bt?`<div class="pill b">Bet${bt}</div>`:''}</div>`;
+      ${p.out?'<div class="pill">OUT</div>':p.fold?'<div class="pill">FOLD</div>':p.allin?'<div class="pill fa">ALL-IN</div>':''}${bt?`<div class="sb ${x>50?'l':'r'} ${prev.bets[p.id]!==p.bet?'pop':''}">$${p.bet}</div>`:''}</div>`;
   });
   let board='';
   for(let i=0;i<5;i++){const c=s.board[i];board+=card(c,c!=null&&(newHand||i>=prev.bl)&&prev.ph!=''?'deal':'')}
   let win='';
   if(s.phase=='show'&&s.res){
     const ws=s.ps.filter(p=>s.res.win[p.id]>0);
-    win=`<div class="banner">🏆 ${ws.map(p=>`<b>${esc(p.name)}</b> wins $${s.res.win[p.id]}${!s.res.fold&&p.hname?` · ${p.hname}`:''}`).join('<br>')}</div>`+
+    win=`<div class="banner">🏆 ${ws.map(p=>`<b>${esc(p.name)}</b> wins $${s.res.win[p.id]}${!s.res.fold&&p.hname?` · ${p.hname}`:''}`).join('<br>')}${s.tbn?`<div class="sub" style="color:#fff;font-size:11px">${s.tbn}</div>`:''}${!s.res.fold?`<div class="sub" style="color:#fff;font-size:11px">${s.ps.filter(p=>!p.fold&&p.hname).map(p=>esc(p.name)+': '+p.hname).join(' · ')}</div>`:''}</div>`+
       (isHost()?(s.ps.some(p=>p.chips<=0)?`<button class="green" id="rb" style="margin-right:6px">Rebuy $${s.start}</button>`:'')+`<button class="gold" id="nx" ${busy?'disabled':''}>Next hand</button>`:'<div class="msg">Host will deal the next hand…</div>');
   }else if(s.phase=='over'){const w=s.ps.find(p=>!p.out);win=`<div class="banner"><b>Game over 🎉</b>${[...s.ps].sort((a,b)=>b.chips-a.chips).map((p,i)=>`<br>${i+1}. ${esc(p.name)} $${p.chips} (${money(netOf(p))})`).join('')}</div>`}
   const last=(s.log||[]).slice(-1)[0]||'';
-  let h=`<div class="top"><span>Hand #${s.hn} · blinds $10/$20</span><span class="btns"><button class="cp">🔗 Copy link</button><button class="fsb" id="fs">⛶ Full screen</button>${isHost()&&s.phase=='play'&&s.turn>=0&&s.turn!=mi?`<button class="rs" id="sk">Fold ${esc(s.ps[s.turn].name)}</button>`:''}${isHost()?'<button class="rs" id="rs">New game</button>':''}</span></div>
+  let h=`<div class="top"><span>Hand #${s.hn} · blinds $10/$20 · v5</span><span class="btns"><button class="cp">🔗 Copy link</button><button class="fsb" id="rkb">🂡 Ranks</button><button class="fsb" id="fs">⛶ Full screen</button>${isHost()&&s.phase=='play'&&s.turn>=0&&s.turn!=mi?`<button class="rs" id="sk">Fold ${esc(s.ps[s.turn].name)}</button>`:''}${isHost()?'<button class="rs" id="rs">New game</button>':''}</span></div>
   <div class="tbl"><div class="oval"></div>${seats}
     <div class="mid"><div class="pot">Pot $${pot}${s.cur>0&&s.phase=='play'?` <small style="font-size:12px;color:#fff">· to match $${s.cur}</small>`:''}</div><div class="board">${board}</div>
-    <div class="log">${esc(last)}</div><div class="win">${win}</div></div></div>`;
+    <div class="win">${win}</div></div></div>`;
   if(m&&!m.out){
     const hs=s.board.length>=3&&m.hand.length&&!m.fold?best([...m.hand,...s.board]).n:'';
     const net=netOf(m);
@@ -311,12 +340,13 @@ function game(){
       <div class="row a"><button class="red" data-a="fold">Fold</button><button class="green" data-a="call">${call?'Call $'+call:'Check'}</button><button data-a="allin">All-in</button></div>
       <div class="rcs">${[10,20,30,50].map((v,j)=>`<button class="rc" style="background:${cl[j]}" data-a="raise" data-n="${v}" ${m.chips<=call+v?'disabled':''}>+${v}</button>`).join('')}</div>`}
     else a=`<div class="msg" style="padding-top:12px">${m.fold?'You folded':s.phase=='play'?'Waiting for '+esc(s.ps[s.turn]?s.ps[s.turn].name:'…')+'…':''}</div>`;
-    h+=`<div class="mine"><div class="minfo"><div class="av sm" style="background:${col(m.name)}">${ini(m)}</div><b>${esc(m.name)}</b><span class="chips" data-id="${m.id}" data-v="${m.chips}">$${m.chips}</span><small class="${net>=0?'pos':'neg'}">${money(net)}</small>${s.phase=='play'&&m.bet>0?`<span class="pill b">Bet $${m.bet}</span>`:''}<span class="hs">${hs}</span></div>
+    h+=`<div class="mine"><div class="log" style="text-align:center">${esc(last)}</div><div class="minfo"><div class="av sm" style="background:${col(m.name)}">${ini(m)}</div><b>${esc(m.name)}</b><span class="chips" data-id="${m.id}" data-v="${m.chips}">$${m.chips}</span><small class="${net>=0?'pos':'neg'}">${money(net)}</small>${s.phase=='play'&&m.bet>0?`<span class="pill b">Bet $${m.bet}</span>`:''}<span class="hs">${hs}</span></div>
     <div class="hand ${m.fold?'f':''}">${m.hand.map(c=>card(c,newHand?'deal flip':'')).join('')}</div><div class="acts">${a}</div></div>`;
   }else if(!m)h+='<div class="msg" style="padding:10px">You’re watching this game.</div>';
   app.innerHTML=h;
   document.querySelectorAll('[data-a]').forEach(b=>b.onclick=()=>{if(busy)return;cmd('act',{a:b.dataset.a,n:+b.dataset.n||0})});
   const nx=$('#nx');if(nx)nx.onclick=()=>cmd('next');
+  $('#rkb').onclick=showRanks;
   const sk=$('#sk');if(sk)sk.onclick=()=>cmd('skip');
   const rb=$('#rb');if(rb)rb.onclick=()=>cmd('rebuy');
   $('#fs').onclick=()=>{try{document.documentElement.requestFullscreen().then(()=>screen.orientation.lock('landscape')).catch(()=>{})}catch(e){}};
@@ -325,6 +355,12 @@ function game(){
   count();
   if(s.phase=='show'&&prev.ph=='play'&&s.res&&Object.values(s.res.win).some(v=>v>0))burst();
   prev={hn:s.hn,bl:s.board.length,ph:s.phase,bets:Object.fromEntries(s.ps.map(p=>[p.id,p.bet])),chips:prev.chips,tm:myTurn};
+}
+const RANKS=[['Royal Flush','A K Q J 10, all the same suit',[38,37,36,35,34]],['Straight Flush','5 in a row, same suit',[9,8,7,6,5]],['Four of a Kind','4 cards of the same rank',[20,46,7,33,24]],['Full House','Three of a kind + a pair',[25,51,38,1,14]],['Flush','5 cards of the same suit',[50,47,45,44,42]],['Straight','5 in a row, mixed suits',[21,46,32,5,17]],['Three of a Kind','3 cards of the same rank',[18,31,44,10,14]],['Two Pair','Two different pairs',[35,48,16,3,18]],['Pair','2 cards of the same rank',[25,12,37,48,18]],['High Card','None of the above',[24,45,36,0,18]]];
+function showRanks(){
+  const d=document.createElement('div');d.id='rk';
+  d.innerHTML=`<h2>Hand rankings</h2><div class="sub">Best 5 cards out of your 2 + the 5 on the table. Top is strongest. If two players have exactly the same 5 cards, the player with the higher card among their own 2 cards wins. If that is the same too, the pot is split equally.</div><div class="rkg">${RANKS.map((r,i)=>`<div class="ri"><b>${i+1}. ${r[0]}</b><div class="sub">${r[1]}</div><div class="rk-m">${r[2].map(c=>card(c)).join('')}</div></div>`).join('')}</div><button class="gold" style="width:100%">Close</button>`;
+  d.onclick=()=>d.remove();document.body.appendChild(d);
 }
 function count(){
   document.querySelectorAll('[data-v]').forEach(e=>{
