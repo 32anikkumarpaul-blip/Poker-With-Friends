@@ -116,6 +116,11 @@ button:active{transform:scale(.93)}button:disabled{opacity:.3}
 .ri b{font-size:14px;color:var(--gold)}
 .rk-m{display:flex;gap:3px;margin-top:3px}
 .rk-m .c{width:30px;height:42px;font-size:13px;border-radius:5px}
+.fly{position:fixed;left:0;top:0;z-index:30;pointer-events:none;will-change:transform}
+.fly.coin{width:22px;height:22px;border-radius:50%;background:radial-gradient(circle at 30% 30%,#ffe08a,#e0a21a);border:3px dashed #fff9;box-shadow:0 2px 6px #000}
+.fly.cardb{width:24px;height:34px;border-radius:4px;background:repeating-linear-gradient(45deg,#b91c1c,#b91c1c 4px,#7f1d1d 4px,#7f1d1d 8px);border:2px solid #fff;box-shadow:0 2px 6px #000}
+.fly.amt{background:var(--gold);color:#2a1a00;font-weight:800;font-size:14px;padding:3px 10px;border-radius:14px;box-shadow:0 2px 8px #000}
+.seat.wn .av,.av.wn{border-color:var(--gold);animation:ring 1s 3}
 </style>
 </head>
 <body>
@@ -126,7 +131,7 @@ const rk=c=>c%13+2,su=c=>Math.floor(c/13);
 const $=s=>document.querySelector(s);
 const esc=t=>String(t).replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
 const app=$('#app');
-let ME,T=null,PL=[],busy=false,S=null,peer,hconn,conns={},ROOM=new URLSearchParams(location.search).get('room'),mode='',prev={hn:0,bl:0,bets:{},chips:{},ph:''};
+let custOpen=false,custVal='',ME,T=null,PL=[],busy=false,S=null,peer,hconn,conns={},ROOM=new URLSearchParams(location.search).get('room'),mode='',prev={hn:0,bl:0,bets:{},chips:{},ph:''};
 
 /* ---------- hand evaluation ---------- */
 function ev5(c){
@@ -244,7 +249,7 @@ function handle(pid,m){
   }else if(m.t=='chips'&&H&&S.phase=='lobby')S.start=Math.max(50,Math.min(1e6,+m.v||1000));
   else if(m.t=='start'&&H&&S.phase=='lobby'&&S.pl.length>=2){S.ps=S.pl.map(p=>({id:p.id,name:p.name,chips:S.start}));S.dealer=S.ps.length-1;S.hn=0;startHand(S)}
   else if(m.t=='act'&&S.phase=='play'){const i=S.ps.findIndex(p=>p.id==pid);
-    if(i>=0&&i==S.turn&&['fold','call','raise','allin'].includes(m.a)&&(m.a!='raise'||[10,20,30,50].includes(m.n)))act(S,i,m.a,m.n|0)}
+    if(i>=0&&i==S.turn&&['fold','call','raise','allin'].includes(m.a)&&(m.a!='raise'||(Number.isInteger(m.n)&&m.n>=1&&m.n<=1e6)))act(S,i,m.a,m.n|0)}
   else if(m.t=='next'&&H&&S.phase=='show')startHand(S);
   else if(m.t=='reset'&&H){S.phase='lobby';S.hn=0;S.ps=[];S.res=null;S.board=[];S.log=[]}
   else if(m.t=='skip'&&H&&S.phase=='play'&&S.turn>=0){const p=S.ps[S.turn];act(S,S.turn,p.bet>=S.cur?'call':'fold',0)}
@@ -274,6 +279,7 @@ function render(){
 }
 
 function lobby(){
+  prev.ph='lobby';
   if(mode!='lobby'){mode='lobby';
     let nm='';try{nm=localStorage.getItem('pk-name')||''}catch(e){}
     app.innerHTML=`<h1>🃏 Friends Poker</h1>
@@ -281,7 +287,7 @@ function lobby(){
     <div class="panel"><div class="sub">Starting money per player</div>
       <div id="hostbox"></div></div>
     <div class="panel"><div class="sub">Your name</div><div class="row" style="margin-top:6px"><input id="nm" maxlength="14" placeholder="e.g. Rafi" value="${esc(nm)}"><button class="gold" id="jn" style="flex:0 0 90px">Join</button></div></div>
-    <div class="panel"><b>Players at the table</b><div id="plist"></div></div>
+    <div class="panel"><b>Players at the table <span id="pc" class="sub"></span></b><div id="plist"></div></div>
     <div id="startbox"></div><div class="sub" style="text-align:center">Share this page’s link with your friends so they can join on their phones.</div>`;
     $('#jn').onclick=async()=>{const n=$('#nm').value.trim();if(!n)return;try{localStorage.setItem('pk-name',n)}catch(e){}
       cmd('join',{name:n})};
@@ -291,6 +297,8 @@ function lobby(){
       $('#st').onchange=e=>cmd('chips',{v:e.target.value})}
     if(document.activeElement!==$('#st'))$('#st').value=T.start}
   else hb.innerHTML=`<div class="chips">$${T.start}</div><div class="sub">Set by the host</div>`;
+  $('#pc').textContent='('+PL.length+'/6 seats, need at least 2)';
+  $('#jn').disabled=PL.length>=6&&!PL.some(p=>p.id==ME);
   $('#plist').innerHTML=PL.map((p,i)=>`<div style="padding:6px 0;animation:fadein .4s">${i+1}. ${esc(p.name)} ${p.id==T.hostId?'<span class="tag d">HOST</span>':''}</div>`).join('')||'<div class="sub">Nobody yet</div>';
   $('#startbox').innerHTML=isHost()?`<button class="green" style="width:100%" id="go" ${PL.length<2||busy?'disabled':''}>Deal cards (${PL.length} players)</button>`:'<div class="msg">Waiting for the host to start…</div>';
   if(isHost())$('#go').onclick=()=>cmd('start');
@@ -311,7 +319,7 @@ function game(){
     if(i==mi)return;
     const mm=mi>=0?n-1:n,k=mi>=0?(i-mi+n)%n-1:i,[x,y]=((L?LP:PP)[Math.min(mm,6)]||PP[1])[k]||[50,50];
     const net=netOf(p),rv=showAll&&!p.fold,bt=s.phase=='play'&&p.bet>0?' $'+p.bet:'';
-    seats+=`<div class="seat ${s.turn==i&&s.phase=='play'?'turn':''} ${p.fold?'fold':''}" style="left:${x}%;top:${y}%">
+    seats+=`<div data-sid="${p.id}" class="seat ${s.turn==i&&s.phase=='play'?'turn':''} ${p.fold?'fold':''} ${s.phase=='show'&&s.res&&s.res.win[p.id]>0?'wn':''}" style="left:${x}%;top:${y}%">
       <span class="nt">${esc(p.name)}</span>
       <div class="av" style="background:${col(p.name)}">${ini(p)}${i==s.dealer?'<b class="dl">D</b>':''}</div>
       ${p.hand&&p.hand.length&&!p.fold?`<div class="mini">${p.hand.map(c=>card(rv?c:-1,rv?'flip':'')).join('')}</div>`:''}
@@ -338,12 +346,18 @@ function game(){
     if(myTurn){const call=Math.min(s.cur-m.bet,m.chips),cl=['#2563eb','#dc2626','#16a34a','#7c3aed'];
       a=`<div class="turnmsg">Your turn · ${call?`$${call} to call`:'nothing to call'}</div>
       <div class="row a"><button class="red" data-a="fold">Fold</button><button class="green" data-a="call">${call?'Call $'+call:'Check'}</button><button data-a="allin">All-in</button></div>
-      <div class="rcs">${[10,20,30,50].map((v,j)=>`<button class="rc" style="background:${cl[j]}" data-a="raise" data-n="${v}" ${m.chips<=call+v?'disabled':''}>+${v}</button>`).join('')}</div>`}
+      ${custOpen?`<div class="row" style="margin-top:8px"><input id="cv" type="number" inputmode="numeric" min="1" max="${Math.max(1,m.chips-call)}" placeholder="Raise by $ (max ${Math.max(0,m.chips-call)})" value="${custVal}"><button class="gold" id="cgo" style="flex:0 0 84px">Raise</button><button id="cx" style="flex:0 0 46px">✕</button></div>`:
+      `<div class="rcs">${[10,20,30,50].map((v,j)=>`<button class="rc" style="background:${cl[j]}" data-a="raise" data-n="${v}" ${m.chips<=call+v?'disabled':''}>+${v}</button>`).join('')}<button class="rc" style="background:#6b7280;font-size:11px" id="cus" ${m.chips<=call?'disabled':''}>Any $</button></div>`}`}
     else a=`<div class="msg" style="padding-top:12px">${m.fold?'You folded':s.phase=='play'?'Waiting for '+esc(s.ps[s.turn]?s.ps[s.turn].name:'…')+'…':''}</div>`;
-    h+=`<div class="mine"><div class="log" style="text-align:center">${esc(last)}</div><div class="minfo"><div class="av sm" style="background:${col(m.name)}">${ini(m)}</div><b>${esc(m.name)}</b><span class="chips" data-id="${m.id}" data-v="${m.chips}">$${m.chips}</span><small class="${net>=0?'pos':'neg'}">${money(net)}</small>${s.phase=='play'&&m.bet>0?`<span class="pill b">Bet $${m.bet}</span>`:''}<span class="hs">${hs}</span></div>
+    h+=`<div class="mine"><div class="log" style="text-align:center">${esc(last)}</div><div class="minfo"><div data-sid="${m.id}" class="av sm ${s.phase=='show'&&s.res&&s.res.win[m.id]>0?'wn':''}" style="background:${col(m.name)}">${ini(m)}</div><b>${esc(m.name)}</b><span class="chips" data-id="${m.id}" data-v="${m.chips}">$${m.chips}</span><small class="${net>=0?'pos':'neg'}">${money(net)}</small>${s.phase=='play'&&m.bet>0?`<span class="pill b">Bet $${m.bet}</span>`:''}<span class="hs">${hs}</span></div>
     <div class="hand ${m.fold?'f':''}">${m.hand.map(c=>card(c,newHand?'deal flip':'')).join('')}</div><div class="acts">${a}</div></div>`;
   }else if(!m)h+='<div class="msg" style="padding:10px">You’re watching this game.</div>';
   app.innerHTML=h;
+  if(!myTurn)custOpen=false;
+  const cus=$('#cus');if(cus)cus.onclick=()=>{custOpen=true;game();const c=$('#cv');if(c)c.focus()};
+  const cv=$('#cv');if(cv){cv.oninput=()=>custVal=cv.value;cv.onkeydown=e=>{if(e.key=='Enter')$('#cgo').click()}}
+  const cx=$('#cx');if(cx)cx.onclick=()=>{custOpen=false;game()};
+  const cgo=$('#cgo');if(cgo)cgo.onclick=()=>{if(busy)return;const mx=m.chips-Math.min(s.cur-m.bet,m.chips);let v=Math.floor(+cv.value);if(!(v>=1)){cv.focus();return}if(v>mx)v=mx;custOpen=false;custVal='';cmd('act',{a:'raise',n:v})};
   document.querySelectorAll('[data-a]').forEach(b=>b.onclick=()=>{if(busy)return;cmd('act',{a:b.dataset.a,n:+b.dataset.n||0})});
   const nx=$('#nx');if(nx)nx.onclick=()=>cmd('next');
   $('#rkb').onclick=showRanks;
@@ -353,14 +367,38 @@ function game(){
   const rs=$('#rs');if(rs)rs.onclick=()=>{if(rs.dataset.c){cmd('reset')}else{rs.dataset.c=1;rs.textContent='Tap to confirm'}};
   if(myTurn&&!prev.tm&&navigator.vibrate)try{navigator.vibrate([120,60,120])}catch(e){}
   count();
+  motion(s,newHand);
   if(s.phase=='show'&&prev.ph=='play'&&s.res&&Object.values(s.res.win).some(v=>v>0))burst();
-  prev={hn:s.hn,bl:s.board.length,ph:s.phase,bets:Object.fromEntries(s.ps.map(p=>[p.id,p.bet])),chips:prev.chips,tm:myTurn};
+  prev={hn:s.hn,bl:s.board.length,ph:s.phase,bets:Object.fromEntries(s.ps.map(p=>[p.id,p.bet])),chips:prev.chips,tm:myTurn,tot:Object.fromEntries(s.ps.map(p=>[p.id,p.total]))};
 }
 const RANKS=[['Royal Flush','A K Q J 10, all the same suit',[38,37,36,35,34]],['Straight Flush','5 in a row, same suit',[9,8,7,6,5]],['Four of a Kind','4 cards of the same rank',[20,46,7,33,24]],['Full House','Three of a kind + a pair',[25,51,38,1,14]],['Flush','5 cards of the same suit',[50,47,45,44,42]],['Straight','5 in a row, mixed suits',[21,46,32,5,17]],['Three of a Kind','3 cards of the same rank',[18,31,44,10,14]],['Two Pair','Two different pairs',[35,48,16,3,18]],['Pair','2 cards of the same rank',[25,12,37,48,18]],['High Card','None of the above',[24,45,36,0,18]]];
 function showRanks(){
   const d=document.createElement('div');d.id='rk';
   d.innerHTML=`<h2>Hand rankings</h2><div class="sub">Best 5 cards out of your 2 + the 5 on the table. Top is strongest. If two players have exactly the same 5 cards, the player with the higher card among their own 2 cards wins. If that is the same too, the pot is split equally.</div><div class="rkg">${RANKS.map((r,i)=>`<div class="ri"><b>${i+1}. ${r[0]}</b><div class="sub">${r[1]}</div><div class="rk-m">${r[2].map(c=>card(c)).join('')}</div></div>`).join('')}</div><button class="gold" style="width:100%">Close</button>`;
   d.onclick=()=>d.remove();document.body.appendChild(d);
+}
+const ctr=e=>{if(!e)return null;const r=e.getBoundingClientRect();return[r.left+r.width/2,r.top+r.height/2]};
+const sidEl=id=>document.querySelector(`[data-sid="${id}"]`);
+function fly(a,b,cls,txt,delay){
+  if(!a||!b)return;const e=document.createElement('div');e.className='fly '+cls;e.textContent=txt||'';document.body.appendChild(e);
+  const w=e.offsetWidth/2,h=e.offsetHeight/2;
+  e.animate([{transform:`translate(${a[0]-w}px,${a[1]-h}px) scale(1.1) rotate(0deg)`,opacity:0},{opacity:1,offset:.15},{transform:`translate(${b[0]-w}px,${b[1]-h}px) scale(.6) rotate(220deg)`,opacity:.9}],
+    {duration:750,delay,easing:'cubic-bezier(.25,.8,.3,1)',fill:'both'}).onfinish=()=>e.remove();
+}
+function motion(s,newHand){
+  if(prev.ph==='')return;
+  const pot=ctr($('.pot')),mid=ctr($('.board'));
+  const base=newHand?1000:0;
+  if(newHand&&mid){const al=s.ps.filter(p=>!p.out);
+    for(let r=0;r<2;r++)al.forEach((p,j)=>fly(mid,ctr(sidEl(p.id)),'cardb','',(r*al.length+j)*90))}
+  s.ps.forEach(p=>{
+    const d=p.total-(newHand?0:((prev.tot||{})[p.id]||0));
+    if(d>0)for(let k=0;k<Math.min(5,Math.ceil(d/20));k++)fly(ctr(sidEl(p.id)),pot,'coin','',base+k*70);
+  });
+  if(s.phase=='show'&&prev.ph=='play'&&s.res)
+    s.ps.forEach(p=>{const w=s.res.win[p.id];if(w>0){
+      for(let k=0;k<Math.min(8,Math.ceil(w/25));k++)fly(pot,ctr(sidEl(p.id)),'coin','',900+k*80);
+      fly(pot,ctr(sidEl(p.id)),'amt','+$'+w,900)}});
 }
 function count(){
   document.querySelectorAll('[data-v]').forEach(e=>{
